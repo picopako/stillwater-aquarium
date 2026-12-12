@@ -103,7 +103,7 @@ assert.equal(api.active, true, "hidden interval does not count");
 api.update(3100, fakeFrame(target));
 assert.equal(api.active, false, "continuous gaze can exit without hand input");
 assert.equal(controls.enabled, true);
-assert.equal(scene.getObjectByName("gaze-exit-reticle").visible, false);
+assert.equal(scene.getObjectByName("view-aim-reticle").visible, false);
 assert.ok(previous.equals(camera.position));
 assert.equal(rig.position.z, 0);
 assert.deepEqual(changes, [true, false]);
@@ -115,3 +115,61 @@ assert.equal(api.active, false);
 assert.equal(status.at(-1), "xrFailed");
 assert.equal(mode.at(-1), "available");
 console.log("PASS: mocked WebXR negotiation, tank ray, cancellation, gaze reset, hidden interval, and restored window camera.");
+
+const tracker = {targetRayMode:"tracked-pointer",targetRaySpace:{},hand:new Map(["thumb-tip","index-finger-tip","wrist","middle-finger-metacarpal"].map(k=>[k,k]))};
+const controller = {targetRayMode:"tracked-pointer",targetRaySpace:{}};
+const systemAim = {targetRayMode:"gaze",targetRaySpace:{}};
+const handFrame = (ratio, withAim=false) => {
+  const f=fakeFrame(ahead);
+  f.getPose=(space)=>space===systemAim.targetRaySpace
+    ? fakePose(direction(0,.12,-1))
+    : fakePose(withAim?direction(1,0,0):ahead);
+  f.getJointPose=(key)=>ratio===null?null:({transform:{position:{
+    x:key==="index-finger-tip"?ratio*.06:0,
+    y:key==="wrist"?-.06:0,z:0
+  }}});
+  return f;
+};
+function dispatchInput(type,source,frame,timestamp) {
+  const e=new Event(type);
+  Object.assign(e,{frame,inputSource:source});
+  Object.defineProperty(e,"timeStamp",{value:timestamp});
+  session.dispatchEvent(e);
+}
+assert.equal(api.active,false,"rejected session left inactive");
+rejected=false;
+await api.toggleXR();
+session.inputSources=[tracker,controller,systemAim];
+api.update(4000,handFrame(.2,true));
+assert.equal(selections.length,1,"held on acquisition must not fire");
+api.update(4010,handFrame(.6,true));
+dispatchInput("select",controller,handFrame(.6,true),4020);
+assert.equal(selections.length,1,"controller cannot act while hand is tracked");
+api.update(4130,handFrame(.2,true));
+assert.equal(selections.length,2,"system ray aims, measured intentional pinch confirms");
+dispatchInput("selectstart",tracker,handFrame(.2,true),4135);
+dispatchInput("select",tracker,handFrame(.2,true),4150);
+assert.equal(selections.length,2,"native select cannot duplicate joint pinch");
+api.update(4200,handFrame(null,true));
+api.update(4600,handFrame(.2,true));
+assert.equal(selections.length,2,"tracking loss requires open before another pinch");
+api.update(4700,handFrame(.6,true));
+api.update(4800,handFrame(.24,true));
+assert.equal(selections.length,3);
+const nativeHand={...tracker,targetRaySpace:{},hand:new Map(tracker.hand)};
+session.inputSources=[nativeHand,controller];
+api.update(5250,handFrame(null));
+dispatchInput("select",nativeHand,handFrame(null),5300);
+assert.equal(selections.length,3,"orphan hand select must not act");
+dispatchInput("selectstart",nativeHand,handFrame(null),5310);
+dispatchInput("select",nativeHand,handFrame(null),5320);
+assert.equal(selections.length,4,"browser-managed hand pinch fallback works");
+dispatchInput("select",nativeHand,handFrame(null),5330);
+assert.equal(selections.length,4,"native hand completion is one shot");
+session.inputSources=[controller];
+api.update(5720,fakeFrame(ahead));
+dispatchInput("select",controller,fakeFrame(ahead),5730);
+assert.equal(selections.length,5,"controller works when no hands are tracked");
+await api.toggleXR();
+
+console.log("PASS: pinch hysteresis and rearming, optional system ray, duplicate prevention, native hand and controller fallback.");

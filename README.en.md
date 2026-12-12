@@ -27,7 +27,9 @@ npm run dev
 npm run build
 ```
 
-Deploy the built `dist/` from the root of the `gh-pages` branch in GitHub Pages.
+Open the localhost URL printed by the dev server. Publish `dist/` to GitHub Pages; the build uses relative paths and can run under the repository's subpath. For the included deployment workflow, select GitHub Actions as the Pages source first.
+
+**Hands first:** aim and pinch once to ripple the glass. An optional browser system-aim ray can be confirmed by a pinch; otherwise the hand ray aims. Holding a pinch or reacquiring a closed hand does not repeat it. A browser-managed pinch can work without joint data; a tracked controller is a fallback when no hand is tracked. Hold your aim on the exit plaque to leave hands-free. An available system ray does not prove eye-tracking access; the hands-free exit uses head direction when no system ray is available.
 
 ## Credits and licenses
 

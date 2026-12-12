@@ -1,8 +1,10 @@
 import * as T from "three";
 import { tankClickPoint } from "./tank-clicks.js";
+import { classifyPinch, pinchRatio } from "./xr-gesture.js";
 
 const EXIT_DELAY = 1400;
 const RIPPLE_FLASH = 520;
+const REPEAT_MS = 320;
 const forward = new T.Vector3(0, 0, -1);
 
 /** One stereo view of the existing aquarium; no replacement physics or flat video. */
@@ -68,13 +70,16 @@ export function installImmersion({
     return { dot, line, path };
   });
   const viewerReticle = new T.Mesh(reticleGeometry, reticleInk);
-  viewerReticle.name = "gaze-exit-reticle";
+  viewerReticle.name = "view-aim-reticle";
   viewerReticle.visible = false;
   viewerReticle.renderOrder = 11;
   scene.add(viewerReticle);
 
   let focused = false, dwellStart = null, activeSession, desktopState, ending = false;
-  let inputTargetingPanel = false, flashStart = null;
+  let inputTargetingPanel = false, flashStart = null, lastRippleAt = -Infinity;
+  const handStates = new Map();
+  const nativeHandArmed = new Set();
+  let activeHands = false;
   const caster = new T.Raycaster();
   const position = new T.Vector3(), rotation = new T.Quaternion();
   const ray = new T.Ray(), point = new T.Vector3(), impact = new T.Vector3();
@@ -151,24 +156,63 @@ export function installImmersion({
     ending = true;
     activeSession.end().catch(() => { ending = false; });
   }
-  function select(event) {
-    const ref = manager.getReferenceSpace();
-    if (!panel.visible || !ref || ending || activeSession?.visibilityState !== "visible") return;
-    const pose = event.frame.getPose(event.inputSource.targetRaySpace, ref);
-    if (!pose) return;
-    posedRay(pose);
-    const hit = pick();
+  function browserAim(frame, ref) {
+    for (const source of frame.session?.inputSources ?? []) {
+      if (source.targetRayMode !== "gaze") continue;
+      const pose = frame.getPose(source.targetRaySpace, ref);
+      if (pose) return pose;
+    }
+    return null;
+  }
+  function aimForHand(frame, ref, source) {
+    // A system aim ray is optional and is not evidence of eye-tracker access.
+    // If it points to a target, a deliberate hand pinch may confirm it.
+    const system = browserAim(frame,ref);
+    if (system) { posedRay(system); const hit = pick(); if (hit) return hit; }
+    const hand = frame.getPose(source.targetRaySpace,ref);
+    if (hand) { posedRay(hand); return pick(); }
+    return null;
+  }
+  function activate(hit,now) {
     if (hit === "exit") { endSession(); return; }
-    if (hit !== "tank") return;
+    if (hit !== "tank" || now-lastRippleAt<REPEAT_MS) return;
     const tapPoint = tankClickPoint(ray, fish.filter(f => f.group.visible), { width, depth, waterY }, point);
     if (tapPoint) {
+      lastRippleAt=now;
       flashStart = null;
+      rippleRing.scale.setScalar(1); rippleRing.material.opacity=.8;
       placeReticle(rippleRing, impact, 1);
       tap(tapPoint);
     }
   }
+  function nativeStart(event) {
+    const ref=manager.getReferenceSpace(), source=event.inputSource;
+    if (ref && source.hand && activeSession?.visibilityState==="visible" &&
+        !handStates.get(source)?.jointSeen && pinchRatio(event.frame,source,ref)===null) {
+      nativeHandArmed.add(source);
+    }
+  }
+  function select(event) {
+    const ref = manager.getReferenceSpace(), source=event.inputSource;
+    if (!panel.visible || !ref || ending || activeSession?.visibilityState !== "visible") return;
+    if (source.hand) {
+      const armed=nativeHandArmed.delete(source);
+      // Never count the browser select and directly measured pinch together.
+      if (!armed || handStates.get(source)?.jointSeen || pinchRatio(event.frame,source,ref)!==null) return;
+      activate(aimForHand(event.frame,ref,source),event.timeStamp);
+      return;
+    }
+    if (activeHands) return;
+    const pose = event.frame.getPose(source.targetRaySpace, ref);
+    if (!pose) return;
+    posedRay(pose);
+    activate(pick(),event.timeStamp);
+  }
   function clearInteraction() {
     dwellStart = null;
+    nativeHandArmed.clear();
+    for(const state of handStates.values())state.state="unknown";
+    activeHands=false;
     progress.visible = viewerReticle.visible = rippleRing.visible = false;
     flashStart = null;
     for (const p of pointers) p.dot.visible = p.line.visible = false;
@@ -190,12 +234,14 @@ export function installImmersion({
     rig.updateMatrixWorld(true);
     rig.getWorldQuaternion(worldRotation);
     panel.visible = true;
+    handStates.clear(); nativeHandArmed.clear(); lastRippleAt=-Infinity;
     panel.updateWorldMatrix(true, false);
     onSessionChange(true);
     ui.xr("active");
     ui.status("inXR");
   }
   function end() {
+    activeSession?.removeEventListener("selectstart", nativeStart);
     activeSession?.removeEventListener("select", select);
     activeSession?.removeEventListener("visibilitychange", visibility);
     activeSession = null;
@@ -245,6 +291,7 @@ export function installImmersion({
           requiredFeatures: ["local-floor"], optionalFeatures: ["hand-tracking"],
         });
         activeSession = candidate;
+        candidate.addEventListener("selectstart", nativeStart);
         candidate.addEventListener("select", select);
         candidate.addEventListener("visibilitychange", visibility);
         await manager.setSession(candidate);
@@ -255,6 +302,7 @@ export function installImmersion({
       } catch (error) {
         console.warn("[Stillwater] immersive session unavailable", error);
         if (candidate) {
+          candidate.removeEventListener("selectstart", nativeStart);
           candidate.removeEventListener("select", select);
           candidate.removeEventListener("visibilitychange", visibility);
           await candidate.end().catch(() => {});
@@ -276,23 +324,48 @@ export function installImmersion({
         rippleRing.visible = life < 1;
       }
       let onPanel = false, count = 0;
-      for (const source of xrFrame.session.inputSources) {
-        if (source.targetRayMode !== "tracked-pointer") continue;
-        const pose = xrFrame.getPose(source.targetRaySpace, ref);
-        if (!pose) continue;
-        posedRay(pose);
-        const hit = pick();
-        if (!hit) continue;
-        if (count < pointers.length) showPointer(pointers[count++]);
-        onPanel ||= hit === "exit";
+      const sources=xrFrame.session.inputSources;
+      activeHands=false;
+      for(const source of sources){
+        if(!source.hand)continue;
+        const pose=xrFrame.getPose(source.targetRaySpace,ref);
+        const ratio=pinchRatio(xrFrame,source,ref);
+        const hand=handStates.get(source) ?? {state:"unknown",jointSeen:false};
+        const classified=classifyPinch(hand.state,ratio);
+        hand.state=classified.state;
+        hand.jointSeen ||= ratio!==null;
+        handStates.set(source,hand);
+        if(!pose&&ratio===null)continue;
+        activeHands=true;
+        const hit=aimForHand(xrFrame,ref,source);
+        if(hit){
+          if(count<pointers.length)showPointer(pointers[count++]);
+          onPanel ||= hit==="exit";
+          if(classified.fire)activate(hit,now);
+          if(!activeSession||ending){clearInteraction();return}
+        }
       }
+      for(const [source] of handStates)if(!Array.prototype.includes.call(sources,source)){
+        handStates.delete(source);nativeHandArmed.delete(source);
+      }
+      if(!activeHands)for(const source of sources){
+        if(source.hand||source.targetRayMode!=="tracked-pointer")continue;
+        const pose=xrFrame.getPose(source.targetRaySpace,ref);
+        if(!pose)continue;
+        posedRay(pose);
+        const hit=pick();
+        if(!hit)continue;
+        if(count<pointers.length)showPointer(pointers[count++]);
+        onPanel ||= hit==="exit";
+      }
+      if(ending){clearInteraction();return}
       for (; count < pointers.length; count++)
         pointers[count].dot.visible = pointers[count].line.visible = false;
       const pointerChanged = inputTargetingPanel !== onPanel;
       inputTargetingPanel = onPanel;
-      const gaze = xrFrame.getViewerPose(ref);
+      const gaze = browserAim(xrFrame,ref) || xrFrame.getViewerPose(ref);
       let underGaze = false;
-      if (gaze) {
+      if (gaze && !onPanel) {
         posedRay(gaze);
         underGaze = pick() === "exit";
       }

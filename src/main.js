@@ -11,7 +11,7 @@ const copy = {
     compatible: "Full Space available", secure: "Full Space needs HTTPS or localhost. The window view remains available.",
     unsupported: "This browser does not support immersive WebXR. The window view remains available.",
     pending: "Confirm the session in your headset…", xrFailed: "Could not start Full Space. The window view remains available.",
-    inXR: "Point and select to ripple the glass. To leave, select or hold gaze on the plaque below the tank.", dwell: "Select or hold gaze",
+    inXR: "Aim and pinch to ripple the glass. To leave, pinch at the plaque or hold your aim on it. A controller works when hands are not tracked.", dwell: "Pinch or hold aim",
   },
   "zh-Hans": {
     title: "静水鱼缸", lang: "English", langLabel: "Switch to English",
@@ -25,7 +25,7 @@ const copy = {
     compatible: "可以进入全空间", secure: "全空间需要 HTTPS 或 localhost，仍可在窗口内游览。",
     unsupported: "当前浏览器不支持沉浸式 WebXR，仍可在窗口内游览。",
     pending: "请在头显内确认会话…", xrFailed: "无法进入全空间，仍可在窗口内游览。",
-    inXR: "指向玻璃并选择可激起涟漪。点按或持续注视鱼缸下方的铭牌即可退出。", dwell: "点击或持续注视",
+    inXR: "瞄准玻璃后捏合可激起涟漪。对准铭牌捏合或保持瞄准即可退出；无手势追踪时可用手柄。", dwell: "捏合或保持瞄准",
   },
 };
 const el = (id) => document.getElementById(id);

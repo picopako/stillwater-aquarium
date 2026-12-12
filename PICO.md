@@ -9,6 +9,12 @@
 
 The build passed Node checks, a mocked WebXR lifecycle suite, and a Chromium/SwiftShader launch from the Pages subpath. For the new optics, a synthetic XR session exercised two real WebGL viewports in Chromium: both received visible, distinct output and the app returned to the window. Headset results are still pending. Verify join/permission denial, stereo depth and head motion, controller/pinch select, gaze dwell reset and exit, and returning to the original window camera and quality. Measure cold-load and steady-state frame pacing on real hardware before claiming performance.
 
+## Gesture acceptance
+
+- Open then pinch over the near glass, hold, release, and repeat. One pinch should make exactly one ripple, even if the browser also sends a native select. If tracking vanishes on a closed hand, reacquire and open before retrying.
+- When the browser exposes system aim, check that its highlight and a confirming pinch use the same glass spot; otherwise use the hand ray. The controller is only a fallback without active hands. For hands-free exit, confirm aim hold, look-away cancellation and that occluded time is excluded. Do not call head direction or generic browser aim raw eye tracking.
+- Input routing and gestures were exercised with mock XR frames; verify real pinch precision, system aim availability and motion comfort on a PICO before making a headset claim.
+
 ## 90 Hz 目标 / 90 Hz target
 
 - PICO 路径在运行时明确列出 90 Hz 时才请求它，不支持或拒绝时仍正常进入。XR 缓冲由 0.80 降至 0.72：目标像素数少约 19%，实际尺寸由浏览器决定；只在支持时提示固定注视中心渲染（不是眼动追踪）。保留抗锯齿，不改窗口模式画质。水面法线改为片元导数，省去 XR 中每次水面更新的 CPU 网格法线重算；如近看出现明显三角面，请降低这个改动的优先级而非牺牲原作观感。
