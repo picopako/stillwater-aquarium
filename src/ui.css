@@ -1,0 +1,24 @@
+:root{color-scheme:dark;font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#071312;color:#e5f4e9}
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden}
+#tank{display:block;width:100%;height:100%;touch-action:none}
+.bar{position:absolute;top:0;left:0;right:0;display:flex;gap:.75rem;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;padding:max(12px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) 10px max(14px,env(safe-area-inset-left));pointer-events:none;background:linear-gradient(#071312dd,transparent)}
+.bar a,.bar button{pointer-events:auto}
+h1{margin:.15rem 0 0;font:600 clamp(1.1rem,3vw,1.85rem)/1.15 system-ui,sans-serif;letter-spacing:-.03em}
+.brand,.eyebrow{font-size:.65rem;font-weight:750;letter-spacing:.22em;color:#9ae1b4}
+.actions{display:flex;flex-wrap:wrap;gap:.4rem}
+button{font:600 .86rem system-ui,sans-serif;color:#e5f4e9;background:#132d29;border:1px solid #60867a;border-radius:.75rem;min-height:44px;padding:.3rem .75rem;cursor:pointer}
+button:hover:not(:disabled),button:focus-visible{background:#265148;outline:2px solid #90f5b8;outline-offset:2px}
+button:disabled{opacity:.5;cursor:default}
+button.primary{color:#09211c;background:#a2eabe;border-color:#a2eabe}
+button.primary:hover:not(:disabled){color:#fff}
+aside,footer{position:absolute;bottom:max(12px,env(safe-area-inset-bottom));background:#071713e8;border:1px solid #396256;border-radius:.72rem;padding:.45rem .75rem;font-size:.77rem}
+aside{left:max(14px,env(safe-area-inset-left));max-width:min(70vw,40rem);pointer-events:none}
+aside p{margin:.12rem 0}
+#status{color:#a2eabe}
+footer{right:max(14px,env(safe-area-inset-right))}
+a{color:#c3f1d0}
+.loading{position:absolute;inset:0;background:radial-gradient(ellipse at center,#184036,#071312 80%);display:grid;place-items:center;z-index:2}
+.loading[hidden]{display:none}
+.load-card{max-width:92vw;text-align:center;padding:1.6rem;border:1px solid #4f8371;border-radius:1.2rem;background:#0b231e;box-shadow:0 14px 65px #0006}
+@media (max-width:560px){aside{bottom:3.1rem;max-width:calc(100vw - 28px)}.actions{width:100%}button{flex:1}}

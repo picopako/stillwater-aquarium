@@ -1,0 +1,14 @@
+import assert from "node:assert/strict";
+import {createFrameStats} from "../src/frame-stats.js";
+const s = createFrameStats();
+for (let n = 0; n <= 100; n++) s.record(n * 1000 / 90);
+s.interrupt();
+s.record(10000);
+assert.deepEqual({ ...s.report(), maxMs: 0 }, { samples: 100, avgFps: 90, p95Ms: 11.1, maxMs: 0, stalls50Ms: 0, overflow: 0 });
+s.record(10050); s.record(16050);
+assert.equal(s.report().stalls50Ms, 2);
+assert.equal(s.report().overflow, 1);
+s.reset();
+assert.equal(s.report().avgFps, null);
+s.record(1); s.record(8000);
+assert.equal(s.report().p95Ms, null);

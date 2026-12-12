@@ -1,0 +1,11 @@
+node_modules/
+dist/
+*.log
+.env
+.env.*
+.DS_Store
+# 4K video: GitHub Releases
+docs/media/aquarium-demo-4k.mp4
+
+# Disposable local browser checks
+.smoke/
