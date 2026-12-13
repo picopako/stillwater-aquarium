@@ -5,6 +5,8 @@ import { classifyPinch, pinchRatio } from "./xr-gesture.js";
 const EXIT_DELAY = 1400;
 const RIPPLE_FLASH = 520;
 const REPEAT_MS = 320;
+// Let a concurrently delivered system selectstart claim the gesture's target.
+const ARBITRATION_MS = 65;
 const forward = new T.Vector3(0, 0, -1);
 
 /** One stereo view of the existing aquarium; no replacement physics or flat video. */
@@ -79,7 +81,10 @@ export function installImmersion({
   let inputTargetingPanel = false, flashStart = null, lastRippleAt = -Infinity;
   const handStates = new Map();
   const nativeHandArmed = new Set();
-  let activeHands = false;
+  const systemPresses = new Map();
+  const pendingRay = new T.Ray(), pendingImpact = new T.Vector3();
+  let pendingHand = null, pendingHit = null, pendingAt = 0;
+  let lastSystemAt = -Infinity, activeHands = false;
   const caster = new T.Raycaster();
   const position = new T.Vector3(), rotation = new T.Quaternion();
   const ray = new T.Ray(), point = new T.Vector3(), impact = new T.Vector3();
@@ -187,14 +192,51 @@ export function installImmersion({
   }
   function nativeStart(event) {
     const ref=manager.getReferenceSpace(), source=event.inputSource;
-    if (ref && source.hand && activeSession?.visibilityState==="visible" &&
+    if (!ref || !panel.visible || ending || activeSession?.visibilityState!=="visible") return;
+    if (source.targetRayMode==="transient-pointer" && !source.hand) {
+      const pose=event.frame.getPose(source.targetRaySpace,ref);
+      if (!pose) return;
+      posedRay(pose);
+      const hit=pick();
+      if (!hit) return;
+      systemPresses.set(source,{hit,ray:ray.clone(),impact:impact.clone()});
+      pendingHand=null;
+      return;
+    }
+    if (source.hand &&
         !handStates.get(source)?.jointSeen && pinchRatio(event.frame,source,ref)===null) {
       nativeHandArmed.add(source);
+    }
+  }
+  function nativeEnd(event) {
+    systemPresses.delete(event.inputSource);
+    nativeHandArmed.delete(event.inputSource);
+  }
+  function sourcesChanged(event) {
+    for (const source of event.removed ?? []) {
+      systemPresses.delete(source); nativeHandArmed.delete(source);
+      if (pendingHand===source) pendingHand=null;
     }
   }
   function select(event) {
     const ref = manager.getReferenceSpace(), source=event.inputSource;
     if (!panel.visible || !ref || ending || activeSession?.visibilityState !== "visible") return;
+    if (source.targetRayMode==="transient-pointer" && !source.hand) {
+      const start=systemPresses.get(source);
+      let hit;
+      if (start) {
+        ({hit}=start); ray.copy(start.ray); impact.copy(start.impact);
+        systemPresses.delete(source);
+      } else {
+        const pose = event.frame.getPose(source.targetRaySpace, ref);
+        if (!pose) return;
+        posedRay(pose); hit=pick();
+      }
+      if (!hit) return;
+      pendingHand=null; lastSystemAt=event.timeStamp;
+      activate(hit,event.timeStamp);
+      return;
+    }
     if (source.hand) {
       const armed=nativeHandArmed.delete(source);
       // Never count the browser select and directly measured pinch together.
@@ -210,7 +252,7 @@ export function installImmersion({
   }
   function clearInteraction() {
     dwellStart = null;
-    nativeHandArmed.clear();
+    nativeHandArmed.clear(); systemPresses.clear(); pendingHand=null; lastSystemAt=-Infinity;
     for(const state of handStates.values())state.state="unknown";
     activeHands=false;
     progress.visible = viewerReticle.visible = rippleRing.visible = false;
@@ -243,6 +285,8 @@ export function installImmersion({
   function end() {
     activeSession?.removeEventListener("selectstart", nativeStart);
     activeSession?.removeEventListener("select", select);
+    activeSession?.removeEventListener("selectend", nativeEnd);
+    activeSession?.removeEventListener("inputsourceschange", sourcesChanged);
     activeSession?.removeEventListener("visibilitychange", visibility);
     activeSession = null;
     ending = false;
@@ -293,6 +337,8 @@ export function installImmersion({
         activeSession = candidate;
         candidate.addEventListener("selectstart", nativeStart);
         candidate.addEventListener("select", select);
+        candidate.addEventListener("selectend", nativeEnd);
+        candidate.addEventListener("inputsourceschange", sourcesChanged);
         candidate.addEventListener("visibilitychange", visibility);
         await manager.setSession(candidate);
         // A hint only: never block entry or alter the desktop path.
@@ -304,6 +350,8 @@ export function installImmersion({
         if (candidate) {
           candidate.removeEventListener("selectstart", nativeStart);
           candidate.removeEventListener("select", select);
+          candidate.removeEventListener("selectend", nativeEnd);
+          candidate.removeEventListener("inputsourceschange", sourcesChanged);
           candidate.removeEventListener("visibilitychange", visibility);
           await candidate.end().catch(() => {});
         }
@@ -335,18 +383,28 @@ export function installImmersion({
         hand.state=classified.state;
         hand.jointSeen ||= ratio!==null;
         handStates.set(source,hand);
+        if (pendingHand===source&&ratio===null) pendingHand=null;
         if(!pose&&ratio===null)continue;
         activeHands=true;
         const hit=aimForHand(xrFrame,ref,source);
         if(hit){
           if(count<pointers.length)showPointer(pointers[count++]);
           onPanel ||= hit==="exit";
-          if(classified.fire)activate(hit,now);
+          if (classified.fire && !systemPresses.size && now-lastSystemAt>=ARBITRATION_MS) {
+            pendingHand=source; pendingHit=hit; pendingAt=now;
+            pendingRay.copy(ray); pendingImpact.copy(impact);
+          }
           if(!activeSession||ending){clearInteraction();return}
         }
       }
       for(const [source] of handStates)if(!Array.prototype.includes.call(sources,source)){
         handStates.delete(source);nativeHandArmed.delete(source);
+      }
+      if (pendingHand && !Array.prototype.includes.call(sources,pendingHand)) pendingHand=null;
+      if (pendingHand && now-pendingAt>=ARBITRATION_MS) {
+        pendingHand=null;
+        ray.copy(pendingRay); impact.copy(pendingImpact); activate(pendingHit,now);
+        if (!activeSession||ending) { clearInteraction(); return; }
       }
       if(!activeHands)for(const source of sources){
         if(source.hand||source.targetRayMode!=="tracked-pointer")continue;

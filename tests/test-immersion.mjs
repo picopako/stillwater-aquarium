@@ -146,15 +146,18 @@ api.update(4010,handFrame(.6,true));
 dispatchInput("select",controller,handFrame(.6,true),4020);
 assert.equal(selections.length,1,"controller cannot act while hand is tracked");
 api.update(4130,handFrame(.2,true));
+assert.equal(selections.length,1,"joint pinch waits briefly for system targeting");
+api.update(4196,handFrame(.2,true));
 assert.equal(selections.length,2,"system ray aims, measured intentional pinch confirms");
-dispatchInput("selectstart",tracker,handFrame(.2,true),4135);
-dispatchInput("select",tracker,handFrame(.2,true),4150);
+dispatchInput("selectstart",tracker,handFrame(.2,true),4197);
+dispatchInput("select",tracker,handFrame(.2,true),4198);
 assert.equal(selections.length,2,"native select cannot duplicate joint pinch");
 api.update(4200,handFrame(null,true));
 api.update(4600,handFrame(.2,true));
 assert.equal(selections.length,2,"tracking loss requires open before another pinch");
 api.update(4700,handFrame(.6,true));
 api.update(4800,handFrame(.24,true));
+api.update(4866,handFrame(.24,true));
 assert.equal(selections.length,3);
 const nativeHand={...tracker,targetRaySpace:{},hand:new Map(tracker.hand)};
 session.inputSources=[nativeHand,controller];
@@ -173,3 +176,58 @@ assert.equal(selections.length,5,"controller works when no hands are tracked");
 await api.toggleXR();
 
 console.log("PASS: pinch hysteresis and rearming, optional system ray, duplicate prevention, native hand and controller fallback.");
+
+await api.toggleXR();
+const transient={targetRayMode:"transient-pointer",targetRaySpace:{}};
+const mixed=(ratio,handAim,eventAim)=>{
+  const f=handFrame(ratio);
+  f.getPose=(space)=>fakePose(space===transient.targetRaySpace?eventAim:handAim);
+  return f;
+};
+const miss=direction(1,0,0), otherTank=direction(.34,0,-1);
+session.inputSources=[tracker,controller];
+api.update(6000,mixed(.6,miss,ahead));
+api.update(6010,mixed(.2,miss,ahead));
+dispatchInput("selectstart",transient,mixed(.2,miss,ahead),6020);
+dispatchInput("select",controller,mixed(.2,ahead,ahead),6030);
+assert.equal(selections.length,5,"controller still cannot act during tracked hand");
+dispatchInput("select",transient,mixed(.2,miss,otherTank),6080);
+dispatchInput("selectend",transient,mixed(.2,miss,otherTank),6081);
+assert.equal(selections.length,6,"system target survives a simultaneous tracked hand that misses");
+assert.ok(Math.abs(selections.at(-1).x)<.001,"target comes from transient start, not release position");
+
+// Joint threshold first, followed by system confirmation. Joint aims at EXIT,
+// but the system confirmation aims at the tank, even if the pinch is held.
+api.update(6500,mixed(.6,target,otherTank));
+api.update(6510,mixed(.2,target,otherTank));
+assert.equal(api.active,true,"joint-directed exit waits for arbitration");
+dispatchInput("selectstart",transient,mixed(.2,target,otherTank),6530);
+api.update(6650,mixed(.2,target,otherTank));
+assert.equal(api.active,true,"hold cannot let the displaced joint target fire");
+dispatchInput("select",transient,mixed(.2,target,otherTank),6750);
+dispatchInput("selectend",transient,mixed(.2,target,otherTank),6751);
+assert.equal(selections.length,7); assert.ok(selections.at(-1).x>1);
+assert.equal(api.active,true);
+
+// Opposite order: the complete system action precedes the joint threshold.
+api.update(7100,mixed(.6,target,ahead));
+dispatchInput("selectstart",transient,mixed(.6,target,ahead),7110);
+dispatchInput("select",transient,mixed(.6,target,ahead),7111);
+dispatchInput("selectend",transient,mixed(.6,target,ahead),7112);
+api.update(7120,mixed(.2,target,ahead));
+api.update(7260,mixed(.2,target,ahead));
+assert.equal(selections.length,8);assert.ok(Math.abs(selections.at(-1).x)<.001);
+assert.equal(api.active,true,"later duplicate joint gesture never exits");
+
+// Pending joint events must not act after their hand disappears or session blurs.
+api.update(7600,mixed(.6,target,ahead));
+api.update(7610,mixed(.2,target,ahead));
+api.update(7700,mixed(null,target,ahead));
+assert.equal(api.active,true,"lost tracking cancels pending joint exit");
+api.update(7900,mixed(.6,target,ahead));
+api.update(7910,mixed(.2,target,ahead));
+session.visibilityState="hidden"; session.dispatchEvent(new Event("visibilitychange"));
+session.visibilityState="visible"; api.update(8100,mixed(.2,target,ahead));
+assert.equal(api.active,true,"visibility reset cancels pending joint exit");
+await api.toggleXR();
+console.log("PASS: transient/hand divergent rays in both input orders; no wrong exit, duplicate or controller takeover.");
